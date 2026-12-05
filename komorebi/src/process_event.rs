@@ -944,9 +944,9 @@ impl WindowManager {
         // We must not treat these OS-initiated minimizes as user
         // actions, otherwise the window gets removed from the
         // workspace and the reconciliator cannot restore it.
-        if crate::monitor_reconciliator::display_change_in_progress(
-            std::time::Duration::from_secs(10),
-        ) {
+        if crate::monitor_reconciliator::display_change_in_progress(std::time::Duration::from_secs(
+            10,
+        )) {
             tracing::debug!(
                 "ignoring minimize during display connection change for hwnd: {}",
                 window.hwnd
