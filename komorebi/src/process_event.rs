@@ -134,18 +134,6 @@ pub fn listen_for_events(wm: Arc<Mutex<WindowManager>>) {
     });
 }
 
-/// The cloak of a window that is being minimized by its own button arrives before it is iconic.
-fn minimized_soon(window: Window) -> bool {
-    for _ in 0..10 {
-        if window.is_miminized() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-
-    false
-}
-
 impl WindowManager {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     #[tracing::instrument(skip(self, event), fields(event = event.title(), winevent = event.winevent(), hwnd = event.hwnd()))]
@@ -332,39 +320,15 @@ impl WindowManager {
                     already_moved_window_handles.remove(&window.hwnd);
                 }
             }
-            // Some apps (e.g. Windows Terminal) are cloaked instead of sending
-            // SystemMinimizeStart when the user clicks the minimize button.
             WindowManagerEvent::Minimize(_, window) => {
                 self.handle_user_minimize(window)?;
             }
-            WindowManagerEvent::Cloak(_, window)
-                if {
-                    tracing::info!(
-                        "cloak hwnd: {}, in focused workspace: {}, iconic: {}, hidden by us: {}",
-                        window.hwnd,
-                        self.focused_workspace()?.contains_window(window.hwnd),
-                        window.is_miminized(),
-                        HIDDEN_HWNDS.lock().contains(&window.hwnd)
-                    );
-                    self.focused_workspace()?.contains_window(window.hwnd)
-                } && !HIDDEN_HWNDS.lock().contains(&window.hwnd)
-                    && minimized_soon(window) =>
-            {
-                self.handle_user_minimize(window)?;
-            }
-            // the window can already be iconic by the time the uncloak arrives; without this the
-            // uncloak handling below focuses it, which restores it
+            // The window is iconic by the time its uncloak arrives, and focus has already moved to
+            // another monitor, so look it up by known_hwnds and not in the focused workspace.
+            // Without this the uncloak handling below focuses it, which restores it.
             WindowManagerEvent::Uncloak(_, window)
-                if {
-                    tracing::info!(
-                        "uncloak hwnd: {}, iconic: {}, visible: {}, in focused workspace: {}",
-                        window.hwnd,
-                        window.is_miminized(),
-                        window.is_visible(),
-                        self.focused_workspace()?.contains_window(window.hwnd)
-                    );
-                    window.is_miminized()
-                } && self.focused_workspace()?.contains_window(window.hwnd)
+                if window.is_miminized()
+                    && self.known_hwnds.contains_key(&window.hwnd)
                     && !HIDDEN_HWNDS.lock().contains(&window.hwnd) =>
             {
                 self.handle_user_minimize(window)?;
@@ -990,7 +954,21 @@ impl WindowManager {
                 window.hwnd
             );
         } else if !HIDDEN_HWNDS.lock().contains(&window.hwnd) {
-            self.focused_workspace_mut()?.remove_window(window.hwnd)?;
+            let (m_idx, ws_idx) = self
+                .known_hwnds
+                .get(&window.hwnd)
+                .copied()
+                .unwrap_or((self.focused_monitor_idx(), 0));
+            let workspace = self
+                .monitors_mut()
+                .get_mut(m_idx)
+                .and_then(|m| m.workspaces_mut().get_mut(ws_idx));
+
+            match workspace {
+                Some(workspace) => workspace.remove_window(window.hwnd)?,
+                None => self.focused_workspace_mut()?.remove_window(window.hwnd)?,
+            }
+
             self.update_focused_workspace(false, false)?;
         }
 
