@@ -134,6 +134,18 @@ pub fn listen_for_events(wm: Arc<Mutex<WindowManager>>) {
     });
 }
 
+/// The cloak of a window that is being minimized by its own button arrives before it is iconic.
+fn minimized_soon(window: Window) -> bool {
+    for _ in 0..10 {
+        if window.is_miminized() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    false
+}
+
 impl WindowManager {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     #[tracing::instrument(skip(self, event), fields(event = event.title(), winevent = event.winevent(), hwnd = event.hwnd()))]
@@ -326,8 +338,18 @@ impl WindowManager {
                 self.handle_user_minimize(window)?;
             }
             WindowManagerEvent::Cloak(_, window)
+                if self.focused_workspace()?.contains_window(window.hwnd)
+                    && !HIDDEN_HWNDS.lock().contains(&window.hwnd)
+                    && minimized_soon(window) =>
+            {
+                self.handle_user_minimize(window)?;
+            }
+            // the window can already be iconic by the time the uncloak arrives; without this the
+            // uncloak handling below focuses it, which restores it
+            WindowManagerEvent::Uncloak(_, window)
                 if window.is_miminized()
-                    && self.focused_workspace()?.contains_window(window.hwnd) =>
+                    && self.focused_workspace()?.contains_window(window.hwnd)
+                    && !HIDDEN_HWNDS.lock().contains(&window.hwnd) =>
             {
                 self.handle_user_minimize(window)?;
             }
