@@ -320,35 +320,16 @@ impl WindowManager {
                     already_moved_window_handles.remove(&window.hwnd);
                 }
             }
+            // Some apps (e.g. Windows Terminal) are cloaked instead of sending
+            // SystemMinimizeStart when the user clicks the minimize button.
             WindowManagerEvent::Minimize(_, window) => {
-                // During transient display connection changes (e.g. monitor
-                // briefly disconnecting and reconnecting), Windows may fire
-                // SystemMinimizeStart for windows on the affected monitor.
-                // We must not treat these OS-initiated minimizes as user
-                // actions, otherwise the window gets removed from the
-                // workspace and the reconciliator cannot restore it.
-                if crate::monitor_reconciliator::display_change_in_progress(
-                    std::time::Duration::from_secs(10),
-                ) {
-                    tracing::debug!(
-                        "ignoring minimize during display connection change for hwnd: {}",
-                        window.hwnd
-                    );
-                } else {
-                    let mut hide = false;
-
-                    {
-                        let programmatically_hidden_hwnds = HIDDEN_HWNDS.lock();
-                        if !programmatically_hidden_hwnds.contains(&window.hwnd) {
-                            hide = true;
-                        }
-                    }
-
-                    if hide {
-                        self.focused_workspace_mut()?.remove_window(window.hwnd)?;
-                        self.update_focused_workspace(false, false)?;
-                    }
-                }
+                self.handle_user_minimize(window)?;
+            }
+            WindowManagerEvent::Cloak(_, window)
+                if window.is_miminized()
+                    && self.focused_workspace()?.contains_window(window.hwnd) =>
+            {
+                self.handle_user_minimize(window)?;
             }
             WindowManagerEvent::Hide(_, window) => {
                 let mut hide = false;
@@ -951,6 +932,28 @@ impl WindowManager {
             tracing::info!("processed: {}", event.window().to_string());
         } else {
             tracing::trace!("processed: {}", event.window().to_string());
+        }
+
+        Ok(())
+    }
+
+    fn handle_user_minimize(&mut self, window: Window) -> eyre::Result<()> {
+        // During transient display connection changes (e.g. monitor
+        // briefly disconnecting and reconnecting), Windows may fire
+        // SystemMinimizeStart for windows on the affected monitor.
+        // We must not treat these OS-initiated minimizes as user
+        // actions, otherwise the window gets removed from the
+        // workspace and the reconciliator cannot restore it.
+        if crate::monitor_reconciliator::display_change_in_progress(
+            std::time::Duration::from_secs(10),
+        ) {
+            tracing::debug!(
+                "ignoring minimize during display connection change for hwnd: {}",
+                window.hwnd
+            );
+        } else if !HIDDEN_HWNDS.lock().contains(&window.hwnd) {
+            self.focused_workspace_mut()?.remove_window(window.hwnd)?;
+            self.update_focused_workspace(false, false)?;
         }
 
         Ok(())
