@@ -338,8 +338,16 @@ impl WindowManager {
                 self.handle_user_minimize(window)?;
             }
             WindowManagerEvent::Cloak(_, window)
-                if self.focused_workspace()?.contains_window(window.hwnd)
-                    && !HIDDEN_HWNDS.lock().contains(&window.hwnd)
+                if {
+                    tracing::info!(
+                        "cloak hwnd: {}, in focused workspace: {}, iconic: {}, hidden by us: {}",
+                        window.hwnd,
+                        self.focused_workspace()?.contains_window(window.hwnd),
+                        window.is_miminized(),
+                        HIDDEN_HWNDS.lock().contains(&window.hwnd)
+                    );
+                    self.focused_workspace()?.contains_window(window.hwnd)
+                } && !HIDDEN_HWNDS.lock().contains(&window.hwnd)
                     && minimized_soon(window) =>
             {
                 self.handle_user_minimize(window)?;
@@ -347,8 +355,16 @@ impl WindowManager {
             // the window can already be iconic by the time the uncloak arrives; without this the
             // uncloak handling below focuses it, which restores it
             WindowManagerEvent::Uncloak(_, window)
-                if window.is_miminized()
-                    && self.focused_workspace()?.contains_window(window.hwnd)
+                if {
+                    tracing::info!(
+                        "uncloak hwnd: {}, iconic: {}, visible: {}, in focused workspace: {}",
+                        window.hwnd,
+                        window.is_miminized(),
+                        window.is_visible(),
+                        self.focused_workspace()?.contains_window(window.hwnd)
+                    );
+                    window.is_miminized()
+                } && self.focused_workspace()?.contains_window(window.hwnd)
                     && !HIDDEN_HWNDS.lock().contains(&window.hwnd) =>
             {
                 self.handle_user_minimize(window)?;
